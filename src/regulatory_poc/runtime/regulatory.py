@@ -45,4 +45,5 @@ def build_regulatory_service(settings: Settings, repository=None) -> RegulatoryT
             instructions=TRANSLATION_RULES,
             usage=build_usage_tracker(settings),
         ) if settings.agent_mode == "foundry" else None,
+        model_timeout_seconds=settings.comparison_model_timeout_seconds,
     )

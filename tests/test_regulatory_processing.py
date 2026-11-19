@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import os
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -121,8 +122,46 @@ class ProcessingUiTests(unittest.TestCase):
 
     def test_batch_limit_pauses_without_starting_more_work(self):
         service, report = self.service_and_report()
-        with patch("regulatory_poc.ui.regulatory_processing.BATCH_SECONDS", 0):
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 2]
+        with (
+            patch.dict(os.environ, {"POC_COMPARISON_BATCH_SECONDS": "1"}),
+            patch("regulatory_poc.ui.regulatory_processing.time", clock),
+        ):
             app = AppTest.from_function(render_processing, args=(service, report), default_timeout=30).run()
         self.assertFalse(app.exception)
         service.process_row.assert_not_called()
-        self.assertTrue(any("batch limit" in item.value for item in app.warning))
+        self.assertTrue(any("1-second batch limit" in item.value for item in app.warning))
+
+    def test_configured_batch_limit_drains_inflight_and_resume_keeps_saved_rows(self):
+        service, report = self.service_and_report()
+        for row in report["rows"]:
+            row["status"] = "pending"
+        state = {"now": 0}
+        process = service.process_row.side_effect
+
+        async def finish_after_budget(report_id, key):
+            await asyncio.sleep(0)
+            state["now"] = 2
+            return await process(report_id, key)
+
+        service.process_row.side_effect = finish_after_budget
+        clock = Mock()
+        clock.monotonic.side_effect = lambda: state["now"]
+        with (
+            patch.dict(os.environ, {"POC_COMPARISON_BATCH_SECONDS": "1"}),
+            patch("regulatory_poc.ui.regulatory_processing.time", clock),
+        ):
+            app = AppTest.from_function(render_processing, args=(service, report, 2), default_timeout=30).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(["proposed", "proposed", "pending", "pending"],
+                         [row["status"] for row in report["rows"]])
+        self.assertTrue(any("not been started" in item.value for item in app.warning))
+        self.assertTrue(any("2 not started; 0 failed/retry" in item.value for item in app.info))
+        service.process_row.side_effect = process
+        with patch.dict(os.environ, {"POC_COMPARISON_BATCH_SECONDS": "60"}):
+            app = AppTest.from_function(render_processing, args=(service, report, 2), default_timeout=30).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(4, service.process_row.call_count)
+        self.assertEqual(4, len({call.args[1] for call in service.process_row.call_args_list}))
+        self.assertTrue(all(row["status"] == "proposed" for row in report["rows"]))

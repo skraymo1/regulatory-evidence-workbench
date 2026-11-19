@@ -5,8 +5,9 @@ import time
 
 import streamlit as st
 
+from regulatory_poc.config.settings import Settings
 
-BATCH_SECONDS = 900
+
 DEFAULT_PARALLEL_ROWS = 3
 PARALLEL_ROW_CHOICES = [1, 2, 3, 4]
 MAX_CONSECUTIVE_FAILURES = 3
@@ -21,6 +22,7 @@ def process_requirements(
     if not pending:
         st.info("This table has no pending requirements. Saved results were not regenerated.")
         return report
+    batch_seconds = Settings.from_env().comparison_batch_seconds
     parallel = max(1, min(max(PARALLEL_ROW_CHOICES), int(parallel)))
     progress = st.progress(0.0, text=f"Starting {len(pending)} requirements, {parallel} at a time")
     started = time.monotonic()
@@ -34,7 +36,7 @@ def process_requirements(
         try:
             while queue or active:
                 while queue and len(active) < parallel and not stopped and not paused:
-                    if time.monotonic() - started >= BATCH_SECONDS:
+                    if time.monotonic() - started >= batch_seconds:
                         paused = True
                         break
                     row = queue.pop(0)
@@ -81,8 +83,9 @@ def process_requirements(
         failed = "\n".join(f"- {error}" for error in errors)
         if stopped:
             st.error(
-                f"Processing stopped after {MAX_CONSECUTIVE_FAILURES} consecutive failures, which usually "
-                f"indicates a service or sign-in problem. Completed rows are saved; resume to retry.\n\n{failed}"
+                f"Processing stopped after {MAX_CONSECUTIVE_FAILURES} consecutive failures. "
+                f"Inspect the saved row errors before resuming. Completed rows are saved; "
+                f"failed rows need retry and queued rows have not been started.\n\n{failed}"
             )
             return result
         st.warning(
@@ -91,12 +94,17 @@ def process_requirements(
         )
     if paused:
         st.warning(
-            "Processing paused at the 15-minute batch limit. Completed rows are saved. "
-            "Click Create / resume or Process pending requirements to continue."
+            f"Processing paused at the configured {batch_seconds}-second batch limit. "
+            "In-flight rows were allowed to finish; queued rows have not been started. "
+            "Completed rows are saved. Increase POC_COMPARISON_BATCH_SECONDS and restart "
+            "the UI to allow longer batches, or "
+            "click Create / resume or Process pending requirements to continue."
         )
-    remaining = sum(row["status"] in {"pending", "error"} for row in result["rows"])
+    not_started = sum(row["status"] == "pending" for row in result["rows"])
+    failed_rows = sum(row["status"] == "error" for row in result["rows"])
+    remaining = not_started + failed_rows
     st.info(
         f"Processing saved. {len(result['rows']) - remaining}/{len(result['rows'])} rows processed; "
-        f"{remaining} pending/retry. Results remain unreviewed."
+        f"{not_started} not started; {failed_rows} failed/retry. Results remain unreviewed."
     )
     return result

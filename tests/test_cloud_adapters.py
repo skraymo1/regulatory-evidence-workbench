@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from azure.core.credentials import AccessToken
+from azure.core.exceptions import HttpResponseError
 
 from regulatory_poc.repo.agents import _SHARED_CREDENTIAL, CachedAsyncCredential, FoundryComparisonAgent
 from regulatory_poc.repo.search import AzureAISearchRepository
@@ -72,6 +73,27 @@ class CloudAdapterTests(unittest.IsolatedAsyncioTestCase):
         ):
             await FoundryComparisonAgent("https://example.test", "model").compare("prompt")
         self.assertEqual(3, framework_agent.run.await_count)
+
+    async def test_foundry_agent_does_not_retry_non_transient_errors(self) -> None:
+        from agent_framework.exceptions import ChatClientException
+
+        for status in (400, 401, 403, 404, 422):
+            with self.subTest(status=status):
+                cause = HttpResponseError("Request rejected.")
+                cause.status_code = status
+                failure = ChatClientException("Request rejected.")
+                failure.__cause__ = cause
+                framework_agent = MagicMock()
+                framework_agent.run = AsyncMock(side_effect=failure)
+                with (
+                    patch("agent_framework.foundry.FoundryChatClient"),
+                    patch("agent_framework.Agent", return_value=framework_agent),
+                    patch("regulatory_poc.repo.agents.asyncio.sleep", new=AsyncMock()) as sleep,
+                    self.assertRaisesRegex(RuntimeError, "Model call failed"),
+                ):
+                    await FoundryComparisonAgent("https://example.test", "model").compare("prompt")
+                self.assertEqual(1, framework_agent.run.await_count)
+                sleep.assert_not_awaited()
 
     async def test_cached_credential_reuses_token_until_near_expiry(self) -> None:
         inner = MagicMock()

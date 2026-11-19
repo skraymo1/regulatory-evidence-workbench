@@ -66,7 +66,8 @@ def comparison_setup(service, baseline_id, documents, labels) -> str | None:
         st.caption(
             "Create starts live AI analysis of pending rows using the selected documents. "
             "This incurs model usage. Each row is saved; completed rows are not regenerated. "
-            "A batch starts no new rows after 15 minutes; resume to continue. Processing rows in "
+            "A batch starts no new rows after the configured time limit (15 minutes by default); "
+            "in-flight rows finish and resume continues queued or failed rows. Processing rows in "
             "parallel is faster but does not change cost."
         )
     count = st.selectbox(

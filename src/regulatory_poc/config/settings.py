@@ -39,6 +39,8 @@ class Settings:
     tenant_id: str = ""
     auth_enabled: bool = True
     model_pricing: str = "{}"
+    comparison_model_timeout_seconds: int = 180
+    comparison_batch_seconds: int = 900
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -84,12 +86,20 @@ class Settings:
             tenant_id=os.getenv("AZURE_TENANT_ID", ""),
             auth_enabled=auth_enabled == "true",
             model_pricing=os.getenv("POC_MODEL_PRICING_USD_PER_MILLION", "{}"),
+            comparison_model_timeout_seconds=_positive_seconds("POC_COMPARISON_MODEL_TIMEOUT_SECONDS", 180),
+            comparison_batch_seconds=_positive_seconds("POC_COMPARISON_BATCH_SECONDS", 900),
         )
 
     def validate(self) -> None:
         from regulatory_poc.service.usage import parse_pricing
 
         parse_pricing(self.model_pricing)
+        for name, value in (
+            ("POC_COMPARISON_MODEL_TIMEOUT_SECONDS", self.comparison_model_timeout_seconds),
+            ("POC_COMPARISON_BATCH_SECONDS", self.comparison_batch_seconds),
+        ):
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer number of seconds.")
         if os.getenv("CONTAINER_APP_NAME") and (
             (self.auth_enabled and not self.allowed_oid) or not self.tenant_id or self.search_mode != "azure"
             or not self.source_knowledge_base
@@ -133,3 +143,13 @@ class Settings:
                 "Azure search mode requires AZURE_AI_EMBEDDING_ENDPOINT and "
                 "AZURE_AI_EMBEDDING_MODEL for cross-lingual hybrid retrieval."
             )
+
+
+def _positive_seconds(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a positive integer number of seconds.") from exc
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer number of seconds.")
+    return value

@@ -22,7 +22,6 @@ from regulatory_poc.service.usage import usage_scope
 
 
 RULE_VERSION = "regulatory-table-v5"
-MODEL_TIMEOUT_SECONDS = 180
 
 
 class RegulatoryTableService:
@@ -30,10 +29,12 @@ class RegulatoryTableService:
         self, library: RegulatoryLibrary, reports: RecordStore,
         agent: ComparisonAgent | None, rules: dict, model_identity: dict,
         report_search: SearchRepository, translation_agent: ComparisonAgent | None = None,
+        *, model_timeout_seconds: float = 180,
     ) -> None:
         self.library, self.reports, self.agent = library, reports, agent
         self.rules, self.model_identity, self.report_search = rules, model_identity, report_search
         self.translation_agent = translation_agent
+        self.model_timeout_seconds = model_timeout_seconds
 
     def create(
         self, baseline_id: str, country: str, document_ids: list[str],
@@ -239,7 +240,7 @@ class RegulatoryTableService:
                     result = await map_requirement(
                         self.agent, self.rules, row, self._clauses(report),
                         [source["source_name"] for source in report["inputs"]["sources"]],
-                        MODEL_TIMEOUT_SECONDS,
+                        self.model_timeout_seconds,
                     )
                 outcome = result.pop("outcome")
                 row.update(result, status={
@@ -247,7 +248,9 @@ class RegulatoryTableService:
                 }.get(outcome, "unresolved"))
         except (RuntimeError, ValueError, OSError, AzureError) as exc:
             message = (
-                f"Model request exceeded {MODEL_TIMEOUT_SECONDS} seconds; no result was saved for this row."
+                f"Model invocation exceeded {self.model_timeout_seconds:g} seconds; "
+                "no result was saved for this row. Increase POC_COMPARISON_MODEL_TIMEOUT_SECONDS "
+                "and restart the application before retrying if this recurs."
                 if isinstance(exc, TimeoutError) else str(exc)
             )
             row.update(status="error", note=message)
