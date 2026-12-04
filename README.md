@@ -182,6 +182,47 @@ to start the API. Both scripts use local storage and retrieval; only model calls
 go to Foundry. The scripts accept `-Port`, `-ProjectEndpoint` and
 `-ModelDeployment`. Model calls incur Azure charges.
 
+### Long-running comparisons
+
+Long collections require multiple screening and analysis calls per reference
+requirement. Two independent time limits can be adjusted with environment
+variables (positive integer seconds):
+
+| Setting | Default | Scope |
+| --- | --- | --- |
+| `POC_COMPARISON_MODEL_TIMEOUT_SECONDS` | `180` | One comparison model invocation, including the adapter's transient retries and backoff. Each screening batch, analysis and corrective call gets its own deadline; this is not a whole-row limit. Applies to API and UI comparisons. |
+| `POC_COMPARISON_BATCH_SECONDS` | `900` | UI batch scheduling budget. Stops starting new rows when reached, but lets in-flight rows finish and save. Not an API request or whole-comparison timeout. |
+
+For example, set these before starting the applications to allow 10 minutes per
+model invocation and one hour of starting rows:
+
+```powershell
+$env:POC_COMPARISON_MODEL_TIMEOUT_SECONDS = "600"
+$env:POC_COMPARISON_BATCH_SECONDS = "3600"
+```
+
+Restart the API and UI processes after changing their environment. In Azure,
+configure these environment variables on the corresponding Container Apps
+(the batch budget is UI-only). `.env.example` is not loaded automatically.
+Increasing these limits does not override model context/output limits, provider
+timeouts, quotas, authentication failures or upstream HTTP/proxy timeouts.
+Longer budgets can increase waiting time and model usage/cost.
+
+The Foundry adapter already makes at most three application-level attempts for
+recognized transient model timeouts, connection errors and retryable HTTP errors,
+with 5- and 15-second backoffs, within each invocation deadline. Authentication,
+permission and other non-transient errors are not automatically retried; invalid
+model JSON has a separate single corrective call. Deadline expiry cancels the
+invocation rather than restarting an entire multi-pass row automatically.
+
+The UI also stops scheduling after three consecutive row failures. Inspect the
+saved row errors before resuming; repeated errors need configuration, service or
+input correction, not just a larger batch budget. Failed rows remain errors;
+rows not yet attempted remain pending, distinct from a processed no-match result.
+**Create / resume** or **Process pending requirements / retry errors** continues
+pending/failed rows in the saved table without repeating completed rows. A failed
+screening or analysis never saves a partially completed row as successful.
+
 ## Run in Azure with azd
 
 **No existing Azure resources are required.** `azd up` uses the Bicep entry point

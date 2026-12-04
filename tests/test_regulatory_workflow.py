@@ -211,14 +211,45 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         key = report["rows"][0]["baseline"]["key"]
         async def stalled(prompt):
             await asyncio.sleep(60)
-        with patch("regulatory_poc.service.regulatory_comparison.MODEL_TIMEOUT_SECONDS", 0.01):
+        with patch.object(self.service, "model_timeout_seconds", 0.01):
             with patch.object(self.agent, "compare", side_effect=stalled):
                 with self.assertRaisesRegex(RuntimeError, "exceeded 0.01 seconds"):
                     await self.service.process_row(report["report_id"], key)
         saved = self.service.get(report["report_id"])
         self.assertEqual("error", saved["rows"][0]["status"])
         self.assertIn("no result was saved", saved["rows"][0]["note"])
+        self.assertIn("POC_COMPARISON_MODEL_TIMEOUT_SECONDS", saved["rows"][0]["note"])
         self.assertEqual("proposed", (await self.service.process_row(report["report_id"], key))["rows"][0]["status"])
+
+    async def test_longer_timeout_resumes_failed_analysis_without_saving_partial_success(self):
+        report = self.service.create(self.baseline, "UK", [self.uk])
+        key = report["rows"][0]["baseline"]["key"]
+        original_compare = self.agent.compare
+
+        async def slow_analysis(prompt):
+            if json.loads(prompt)["task"] == "analyse":
+                await asyncio.sleep(0.05)
+            return await original_compare(prompt)
+
+        with patch.object(self.agent, "compare", side_effect=slow_analysis):
+            self.service.model_timeout_seconds = 0.01
+            with self.assertRaisesRegex(RuntimeError, "exceeded 0.01 seconds"):
+                await self.service.process_row(report["report_id"], key)
+            failed = self.service.get(report["report_id"])
+            self.assertEqual(82, len(failed["rows"]))
+            self.assertEqual("error", failed["rows"][0]["status"])
+            self.assertEqual([], failed["rows"][0]["matches"])
+            self.assertNotIn("screening", failed["rows"][0])
+            self.assertTrue(all(item["status"] == "pending" for item in failed["rows"][1:]))
+
+            self.service.model_timeout_seconds = 1
+            resumed = await self.service.process_row(report["report_id"], key)
+        self.assertEqual(report["report_id"], resumed["report_id"])
+        self.assertEqual("proposed", resumed["rows"][0]["status"])
+        self.assertTrue(resumed["rows"][0]["screening"]["complete"])
+        calls = self.agent.calls
+        await self.service.process_row(report["report_id"], key)
+        self.assertEqual(calls, self.agent.calls)
 
     def test_scope_validation_and_cache_invalidation(self):
         self.assertEqual(82, len(self.service.create(self.baseline, "Korea", [self.ko])["rows"]))
