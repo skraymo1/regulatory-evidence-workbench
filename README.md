@@ -203,6 +203,9 @@ complete workbench:
   client secret stored in Key Vault, and sign-in callbacks for both applications.
   The explicit no-auth mode below skips this setup.
 
+See the [Azure architecture](docs/architecture/README.md) for a diagram of these
+resources and their connections.
+
 All infrastructure resources are defined in Bicep, including the Entra application
 and service principal through the pinned
 [Microsoft Graph extension](https://learn.microsoft.com/graph/templates/overview-bicep-templates-for-graph).
